@@ -308,47 +308,83 @@
     totalBox.style.display = "block";
   }
 
+  var loading = false;
+
   function initApp() {
     showStatus("読み込み中...", false);
-
+    prevBtn.disabled = nextBtn.disabled = true;
     var now = jstPartsOf(new Date());
     maxYear = now.year; maxMonth = now.month;
-    // minYear/minMonthは実際のデータの最古月が分かってから確定させる（下のbuildAggregates参照）
     minYear = now.year; minMonth = now.month;
     viewYear = maxYear; viewMonth = maxMonth;
 
     Promise.all([
       sbGet("/rest/v1/stores", { select: "name,group_name", order: "name.asc" }),
-      fetchLogs(),
+      sbGet("/rest/v1/update_logs", {
+        select: "checked_at", status: "eq.updated",
+        order: "checked_at.asc,id.asc", limit: 1
+      })
     ]).then(function (results) {
-      var stores = results[0];
-      buildDropdown(stores);
-      buildAggregates(results[1]);
-      hideStatus();
-      renderCalendar();
+      buildDropdown(results[0]);
+      if (results[1].length) {
+        var act = activityDateFromChecked(results[1][0].checked_at);
+        if (act.y * 12 + act.m <= maxYear * 12 + maxMonth) {
+          minYear = act.y; minMonth = act.m;
+        }
+      }
+      return loadMonth(viewYear, viewMonth);
     }).catch(function (e) {
       console.error(e);
       showStatus("データの取得に失敗しました。時間をおいて再度お試しください。", true);
     });
   }
 
-  function fetchLogs() {
-    // データは削除せずすべて保持する方針なので、期間を絞らず全件取得する
-    // （limitはSupabase側のデフォルト件数制限に引っかからないよう明示的に大きめに指定）
-    return sbGet("/rest/v1/update_logs", {
-      select: "store_name,group_name,checked_at,new_count",
-      status: "eq.updated",
-      order: "checked_at.asc",
-      limit: 100000,
+  function fetchLogs(year, month) {
+    // 活動日 = JST巡回日 - 1日。月初2日0時から翌月2日0時まで。
+    var from = new Date(Date.UTC(year, month - 1, 2) - 9 * 3600000).toISOString();
+    var to = new Date(Date.UTC(year, month, 2) - 9 * 3600000).toISOString();
+    var logs = [];
+    function page(offset) {
+      return sbGet("/rest/v1/update_logs", {
+        select: "id,store_name,group_name,checked_at,new_count",
+        status: "eq.updated",
+        checked_at: ["gte." + from, "lt." + to],
+        order: "checked_at.asc,id.asc",
+        limit: 1000,
+        offset: offset
+      }).then(function (rows) {
+        if (!rows.length) return logs;
+        logs = logs.concat(rows);
+        return page(offset + rows.length);
+      });
+    }
+    return page(0);
+  }
+
+  function loadMonth(year, month) {
+    if (loading) return Promise.resolve();
+    loading = true;
+    prevBtn.disabled = nextBtn.disabled = storeSelect.disabled = true;
+    showStatus("読み込み中...", false);
+    return fetchLogs(year, month).then(function (logs) {
+      buildAggregates(logs);
+      viewYear = year; viewMonth = month;
+      hideStatus();
+      renderCalendar();
+    }).catch(function (e) {
+      console.error(e);
+      showStatus("データの取得に失敗しました。時間をおいて再度お試しください。", true);
+    }).finally(function () {
+      loading = false;
+      storeSelect.disabled = false;
+      prevBtn.disabled = isAtMin();
+      nextBtn.disabled = isAtMax();
     });
   }
 
   function buildAggregates(logs) {
     dailyByKey = {};
     dailyByKey[ALL_KEY] = {};
-
-    var minTotal = null; // year*12+(month-1) の最小値（実データの最古月を求めるため）
-
     logs.forEach(function (log) {
       var key = log.group_name || log.store_name;
       var act = activityDateFromChecked(log.checked_at);
@@ -356,18 +392,7 @@
       if (!dailyByKey[key]) dailyByKey[key] = {};
       dailyByKey[key][act.key] = (dailyByKey[key][act.key] || 0) + count;
       dailyByKey[ALL_KEY][act.key] = (dailyByKey[ALL_KEY][act.key] || 0) + count;
-
-      var total = act.y * 12 + (act.m - 1);
-      if (minTotal === null || total < minTotal) minTotal = total;
     });
-
-    if (minTotal !== null) {
-      var maxTotal = maxYear * 12 + (maxMonth - 1);
-      if (minTotal > maxTotal) minTotal = maxTotal; // 念のため未来日データがあっても当月止まりにする
-      minYear = Math.floor(minTotal / 12);
-      minMonth = (minTotal % 12) + 1;
-    }
-    // データが1件もない場合はminYear/minMonthはinitAppで設定した当月のままになる
   }
 
   function buildDropdown(stores) {
@@ -475,14 +500,12 @@
   prevBtn.addEventListener("click", function () {
     if (isAtMin()) return;
     var p = addMonths(viewYear, viewMonth, -1);
-    viewYear = p.year; viewMonth = p.month;
-    renderCalendar();
+    loadMonth(p.year, p.month);
   });
   nextBtn.addEventListener("click", function () {
     if (isAtMax()) return;
     var n = addMonths(viewYear, viewMonth, 1);
-    viewYear = n.year; viewMonth = n.month;
-    renderCalendar();
+    loadMonth(n.year, n.month);
   });
 
   initApp();
