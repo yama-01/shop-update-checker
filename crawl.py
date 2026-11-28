@@ -164,6 +164,42 @@ def fetch_profile_list_links(url):
     return hrefs
 
 
+def log_empty_pattern_diagnostics(response, soup, container_anchor_count):
+    """異常応答の診断。本文・Cookie・トークン・URLのクエリは出力しない。"""
+    try:
+        from urllib.parse import urlsplit
+        markers = (
+            "just a moment", "checking your browser", "access denied",
+            "captcha", "cloudflare", "challenge-platform", "cf-chl-",
+            "verify you are human", "enable javascript", "service unavailable",
+            "maintenance", "アクセス制限", "メンテナンス", "認証",
+        )
+        title = soup.title.get_text(" ", strip=True) if soup.title else ""
+        body = soup.get_text(" ", strip=True)
+        def matched(value):
+            value = value.casefold()
+            return ", ".join(m for m in markers if m in value) or "なし"
+        def safe_header(name):
+            value = response.headers.get(name, "")
+            return re.sub(r"[^a-zA-Z0-9 ._;/=+-]", "", value)[:120] or "なし"
+        final = urlsplit(response.url)
+        # 生のタイトルや本文には個人情報等が含まれ得るため、固定語の一致のみ出力する。
+        print(
+            f"[診断] title_present={bool(title)} title_markers={matched(title)} "
+            f"body_markers={matched(body)} html_markers={matched(response.text)} "
+            f"server={safe_header('Server')} content_type={safe_header('Content-Type')} "
+            f"cf_mitigated={safe_header('cf-mitigated')} "
+            f"cf_ray_present={bool(response.headers.get('cf-ray'))} "
+            f"final_host={final.hostname} redirects={len(response.history)} "
+            f"redirect_statuses={[h.status_code for h in response.history]} "
+            f"document_links={len(soup.find_all('a', href=True))} "
+            f"selected_links={container_anchor_count} scripts={len(soup.find_all('script'))}",
+            file=sys.stderr,
+        )
+    except Exception as exc:
+        print(f"[診断] 診断情報の取得失敗: {type(exc).__name__}", file=sys.stderr)
+
+
 def fetch_pattern_list_links(url, pattern, container_selector=None):
     """お店ごとに登録された正規表現（link_pattern）に一致するリンクを抽出する汎用関数。
     サイトごとにURL構造がバラバラなため、コードを直接変更しなくても
@@ -217,6 +253,8 @@ def fetch_pattern_list_links(url, pattern, container_selector=None):
             f"ページ内の総リンク数={len(all_anchors)}件",
             file=sys.stderr,
         )
+
+        log_empty_pattern_diagnostics(r, soup, len(all_anchors))
 
     return results
 
