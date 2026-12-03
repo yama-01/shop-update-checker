@@ -1,9 +1,6 @@
 name: Crawl stores (daily at 0:00 JST)
 
 on:
-  schedule:
-    # 毎日1回、日本時間0:00に実行（UTC基準で前日15:00。時間を変えたい場合はここを調整）
-    - cron: "0 15 * * *"
   workflow_dispatch: # 手動実行ボタンも使えるようにする
 
 jobs:
