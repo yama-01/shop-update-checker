@@ -12,6 +12,7 @@ GitHub Actionsから毎日9時(JST)に定期実行される想定。
 
 import os
 import sys
+import uuid
 from collections import defaultdict
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
@@ -51,20 +52,24 @@ def get_todays_crawl_logs():
     return r.json()
 
 
-def send_line(text: str):
+def send_line(text: str, report_date: str):
     if not text:
         return
     resp = requests.post(
         "https://api.line.me/v2/bot/message/broadcast",
         headers={
             "Authorization": f"Bearer {LINE_TOKEN}",
+            "X-Line-Retry-Key": str(uuid.uuid5(uuid.NAMESPACE_URL, f"shop-update-checker:daily-digest:{report_date}")),
             "Content-Type": "application/json",
         },
         json={"messages": [{"type": "text", "text": text[:5000]}]},
         timeout=20,
     )
-    if resp.status_code >= 300:
-        print(f"LINE送信エラー: {resp.status_code} {resp.text}", file=sys.stderr)
+    if resp.status_code == 409 and resp.headers.get("x-line-accepted-request-id"):
+        print(f"[重複送信防止] {report_date}分はLINE API受付済みのためスキップ")
+        return False
+    resp.raise_for_status()
+    return True
 
 
 def build_group_block(group_name, members):
@@ -133,7 +138,8 @@ def main():
         print("本日分のチェック結果が見つかりません（crawl.pyがまだ実行されていない可能性があります）")
         send_line(
             f"◆{report_date}の更新チェック結果\n\n"
-            "集計確認中"
+            "集計確認中",
+            report_date,
         )
         return
 
@@ -145,8 +151,8 @@ def main():
     blocks = [build_group_block(name, members) for name, members in groups.items()]
 
     message = f"◆{report_date}の更新チェック結果\n\n" + "\n\n".join(blocks)
-    send_line(message)
-    print(f"[LINE送信] {report_date}分のダイジェストを送信しました（{len(groups)}グループ分）")
+    if send_line(message, report_date):
+        print(f"[LINE送信] {report_date}分のダイジェストを送信しました（{len(groups)}グループ分）")
 
 
 if __name__ == "__main__":
