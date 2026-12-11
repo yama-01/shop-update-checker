@@ -3,6 +3,10 @@ name: Crawl stores (daily at 0:00 JST)
 on:
   workflow_dispatch: # 手動実行ボタンも使えるようにする
 
+concurrency:
+  group: shop-crawl
+  cancel-in-progress: false
+
 jobs:
   crawl:
     runs-on: ubuntu-latest
