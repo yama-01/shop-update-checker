@@ -3,6 +3,10 @@ name: Notify LINE (daily at 7:00 JST)
 on:
   workflow_dispatch: # 手動実行ボタンも使えるようにする
 
+concurrency:
+  group: shop-notify
+  cancel-in-progress: false
+
 jobs:
   notify:
     runs-on: ubuntu-latest
